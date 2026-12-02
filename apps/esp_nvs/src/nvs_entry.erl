@@ -27,11 +27,15 @@
 %%-------------------------------------------------------------------
 -module(nvs_entry).
 -include("esp_nvs.hrl").
+-include_lib("kernel/include/file.hrl").
 
 %% TODO: add support for all types, not just AtomVM supported ones.
 -export([
     encode/5,
-    encode_maps/1
+    encode_maps/1,
+    decode_all/1,
+    list/1,
+    list/3
 ]).
 
 -export_type([
@@ -191,6 +195,169 @@ encode(Key, data, Encoding, Value, NsIdx) ->
     ),
     encode(Key, data, binary, term_to_binary(Value), NsIdx).
 
+%%-----------------------------------------------------------------------------
+%% @param The NVS binary data to decode
+%% @returns A map of namespaces
+%% @doc Map NVS partition data to namespaces and key-value pairs.
+%%
+%% The returned map of namespaces maps each namespace value to a map of
+%% key-values under the namespace.
+%% @since 0.1.0
+%% @end
+%%-----------------------------------------------------------------------------
+-spec decode_all(Entries :: binary()) -> NamespacedKeyMaps :: map().
+decode_all(Entries) ->
+    decode_all(Entries, [], #{}).
+
+-spec decode_all(Entries :: binary(), Namespaces :: proplists:proplist(), MappedKeys :: map()) ->
+    NamespacedKeyMaps :: map().
+decode_all(<<>>, Namespaces, MappedKeys) ->
+    remap_idx_to_namespace(Namespaces, MappedKeys);
+decode_all(<<Entry:32/binary, Rest/binary>>, Namespaces, MappedKeys) ->
+    case Entry of
+        <<16#00:8, 16#01:8, 16#01:8, 16#ff:8, _Crc:1/little-unsigned-integer-unit:32,
+            Namespace:16/binary, NsIdx:1/little-unsigned-integer-unit:8, _Pad:7/binary>> ->
+            BinaryName = remove_padding(key, eee_lib:reverse_endian(Namespace)),
+            Name =
+                try
+                    binary_to_existing_atom(BinaryName)
+                catch
+                    _:_ -> binary_to_atom(BinaryName)
+                end,
+            case proplists:get_value(NsIdx, Namespaces, undefined) of
+                undefined ->
+                    decode_all(Rest, [{NsIdx, Name} | Namespaces], MappedKeys);
+                _ ->
+                    error({namespace_reuse, Name})
+            end;
+        <<NsIdx:8, 16#42:8, _Span:1/unsigned-integer-unit:8, 16#00:8,
+            _HeadCrc:1/little-unsigned-integer-unit:32, KeyBin:16/binary,
+            BinSize:1/unsigned-integer-little-unit:16, 16#ffff:16,
+            DataCrc:1/unsigned-integer-little-unit:32>> ->
+            KeyName =
+                Key = remove_padding(key, KeyBin),
+            try
+                binary_to_existing_atom(Key)
+            catch
+                _:_ ->
+                    binary_to_atom(Key)
+            end,
+            % BlobSize = (Span - 1) * ?NVS_BLOCK_SIZE,
+            ValPad =
+                case BinSize rem 32 of
+                    0 -> 0;
+                    Rem -> 32 - Rem
+                end,
+            <<Value:BinSize/binary, _Pad:ValPad/binary, NsIdx:8, 16#48:8, 16#01:8, 16#ff:8,
+                _FooterCrc:1/little-unsigned-integer-unit:32, KeyBin:16/binary,
+                BinSize:1/unsigned-integer-little-unit:32, 16#01, 16#00, 16#ffff:16,
+                Remaining/binary>> = Rest,
+            case ecrc:crc32_le(Value) of
+                DataCrc ->
+                    case maps:get(NsIdx, MappedKeys, undefined) of
+                        undefined ->
+                            decode_all(Remaining, Namespaces, #{NsIdx => #{KeyName => Value}});
+                        Map ->
+                            decode_all(Remaining, Namespaces, #{
+                                NsIdx => maps:merge(Map, #{KeyName => Value})
+                            })
+                    end;
+                _ ->
+                    error({crc32_checksum_mismatch, KeyName})
+            end;
+        _ ->
+            decode_all(Rest, Namespaces, MappedKeys)
+    end.
+
+%%-----------------------------------------------------------------------------
+%% @param The NVS binary data, path to device or nvs dump file, or decoded
+%% mapped values to list
+%% @returns A formatted string suitable for display.
+%% @doc Get an string of key-value pairs sorted by namespace.
+%%
+%% The output of this function is suitable for display on the console, or
+%% including in a human readable document.
+%% @since 0.1.0
+%% @end
+%%-----------------------------------------------------------------------------
+-spec list(Keys :: binary() | map() | string()) -> LIsting :: string().
+list(Binary) when is_binary(Binary) ->
+    list_all(decode_all(Binary), [], []);
+list(Path) when is_list(Path) ->
+    try
+        case eee_lib:get_input_type(Path) of
+            file ->
+                case file:read_file_info(Path) of
+                    {error, Reason} ->
+                        error({file_error, {Path, Reason}});
+                    {ok, #file_info{type = device}} ->
+                        {"nvs", nvs, Offset, Size, _} = esp_partition:get_info("nvs", Path),
+                        {ok, Data} = esp_device_flash:read_at(Offset, Size),
+                        list(Data);
+                    {ok, #file_info{type = regular}} ->
+                        {ok, Data} = efile:read(Path),
+                        list(Data);
+                    _ ->
+                        error({invalid_input, Path})
+                end;
+            device ->
+                EspTool = eee_lib:find_esptool(),
+                Dumpfile = eee_lib:get_tempfile("partitions.bin"),
+                Log = eee_lib:get_tempfile("esptool.log"),
+                esp_device_flash:get_partition_table(EspTool, Path, Dumpfile, Log),
+                list(Dumpfile)
+        end
+    catch
+        _:Error:S ->
+            error({input_error, {Path, Error}, S})
+    end;
+list(Maps) when is_map(Maps) ->
+    list_all(Maps, maps:keys(Maps), []).
+
+%%-----------------------------------------------------------------------------
+%% @param The NVS binary data, path to device or nvs dump file, or decoded
+%% mapped values to search
+%% @param Namespace the namespace where the key-value is stored
+%% @param Key the key to list the value for
+%% @returns A formatted string suitable for display.
+%% @doc Get an string of key-value pairs sorted by namespace.
+%%
+%% The output of this function is suitable for display on the console, or
+%% including in a human readable document.
+%% @since 0.1.0
+%% @end
+%%-----------------------------------------------------------------------------
+-spec list(Binary :: binary() | map() | string(), Namespace :: atom(), Key :: atom()) ->
+    Value :: binary() | undefined.
+list(Binary, Namespace, Key) when is_list(Namespace) ->
+    list(Binary, list_to_atom(string:trim(Namespace, both)), Key);
+list(Binary, Namespace, Key) when is_binary(Binary) ->
+    NsIdx = lookup_nsidx(Binary, Namespace),
+    NsBin = atom_to_binary(Key),
+    lookup_key_value(Binary, NsIdx, NsBin);
+list(Path, Namespace, Key) when is_list(Path) ->
+    try
+        case file:read_file_info(Path) of
+            {error, Reason} ->
+                error({file_error, {Path, Reason}});
+            {ok, #file_info{type = device}} ->
+                {"nvs", nvs, Offset, Size, _} = esp_partition:get_info("nvs", Path),
+                {ok, Data} = esp_device_flash:read_at(Offset, Size),
+                lookup_key_value(Data, lookup_nsidx(Data, Namespace), Key);
+            {ok, #file_info{type = regular}} ->
+                {ok, Data} = efile:read(Path),
+                list(Data, Namespace, Key);
+            _ ->
+                error({invalid_input, Path})
+        end
+    catch
+        _:Error:S ->
+            error({input_error, {Path, Error}, S})
+    end;
+list(Maps, Namespace, Key) when is_map(Maps) ->
+    Ns = maps:get(Namespace, Maps),
+    maps:get(Key, Ns, undefined).
+
 %%===================================================================
 %% Internal Functions
 %%===================================================================
@@ -264,6 +431,112 @@ pad_key(Key) ->
                     <<Key:KeyLen/binary, Pad/binary>>
             end
     end.
+
+-spec remove_padding(Type :: key | value, Key :: <<_:128>>) -> binary().
+remove_padding(Type, Key) when byte_size(Key) > 0 ->
+    % io:format("DEBUG: removing ~s padding from ~p", [Type, Key]),
+    Pad =
+        case Type of
+            key -> 16#00;
+            value -> 16#ff
+        end,
+    try
+        case binary:match(Key, <<Pad>>, [{scope, {size(Key), -1}}]) of
+            nomatch ->
+                Key;
+            _Matches ->
+                KeyEnd = find_last_non_padding_byte(Key, Pad, byte_size(Key)),
+                binary:part(Key, {0, KeyEnd})
+        end
+    catch
+        error:badarg ->
+            error({invalid_binary_key, Key})
+    end;
+remove_padding(_Type, <<>>) ->
+    error({decode_error, empty_binary_key}).
+
+-spec find_last_non_padding_byte(Binary :: binary(), PadByte :: 0..255, Pos :: non_neg_integer()) ->
+    non_neg_integer().
+find_last_non_padding_byte(Binary, PadByte, Pos) when Pos > 0 ->
+    case binary:at(Binary, Pos - 1) of
+        PadByte ->
+            find_last_non_padding_byte(Binary, PadByte, Pos - 1);
+        _ ->
+            Pos
+    end;
+find_last_non_padding_byte(_Binary, _PadByte, 0) ->
+    0.
+
+-spec remap_idx_to_namespace(Namespaces :: proplists:proplist(), MappedKeys :: map()) ->
+    NamespacedKeys :: map().
+remap_idx_to_namespace([], MappedKeys) ->
+    MappedKeys;
+remap_idx_to_namespace([{NsIdx, Name} | Namespaces], MappedKeys) ->
+    case maps:get(NsIdx, MappedKeys, undefined) of
+        undefined ->
+            remap_idx_to_namespace(Namespaces, MappedKeys);
+        Map ->
+            NamedMap = maps:merge(maps:remove(NsIdx, MappedKeys), #{Name => Map}),
+            remap_idx_to_namespace(Namespaces, NamedMap)
+    end.
+
+-spec lookup_nsidx(Binary :: binary(), Namespace :: atom() | binary()) -> 1..254 | not_found.
+lookup_nsidx(Binary, Namespace) when is_atom(Namespace) ->
+    Name = pad_key(atom_to_binary(Namespace)),
+    lookup_nsidx(Binary, Name);
+lookup_nsidx(Binary, Namespace) when is_binary(Namespace) andalso byte_size(Namespace) =/= 16 ->
+    lookup_nsidx(Binary, pad_key(Namespace));
+lookup_nsidx(<<>>, _Namespace) ->
+    not_found;
+lookup_nsidx(
+    <<16#00:8, 16#01:8, 16#01:8, 16#ff:8, _Crc:32, Namespace:16/binary,
+        NsIdx:1/unsigned-integer-unit:8, _Pad:7/binary, _Rest/binary>>,
+    Namespace
+) ->
+    NsIdx;
+lookup_nsidx(<<_Binary:32/binary, Rest/binary>>, Namespace) ->
+    lookup_nsidx(Rest, Namespace).
+
+-spec lookup_key_value(Binary :: binary(), NsIdx :: 1..254, Key :: binary() | atom()) ->
+    binary() | undefined.
+lookup_key_value(Binary, NsIdx, Key) when is_atom(Key) ->
+    lookup_key_value(Binary, NsIdx, atom_to_binary(Key));
+lookup_key_value(Binary, NsIdx, Key) when byte_size(Key) =/= 16 ->
+    lookup_key_value(Binary, NsIdx, pad_key(Key));
+lookup_key_value(<<>>, _NsIdx, _Key) ->
+    undefined;
+lookup_key_value(
+    <<NsIdx:8, 16#42:8, _Span:8, 16#00:8, _HeadCrc:1/little-unsigned-integer-unit:32, Key:16/binary,
+        BinSize:1/unsigned-integer-little-unit:16, 16#ffff:16,
+        DataCrc:1/unsigned-integer-little-unit:32, Value:BinSize/binary, _Rest/binary>>,
+    NsIdx,
+    Key
+) ->
+    case ecrc:crc32_le(Value) of
+        DataCrc ->
+            Value;
+        _ ->
+            error({crc32_checksum_mismatch, Key})
+    end;
+lookup_key_value(<<_Entry:32/binary, Rest/binary>>, NsIdx, Key) ->
+    lookup_key_value(Rest, NsIdx, Key).
+
+-spec list_all(MappedKeys :: map(), Namespaces :: list(), Acc :: list()) -> List :: string().
+list_all(_MappedKeys, [], Acc) ->
+    lists:flatten(lists:reverse(Acc));
+list_all(MappedKeys, [Namespace | MoreKeys], Acc) ->
+    Keys = maps:get(Namespace, MappedKeys),
+    NsKeys = io_lib:format("~s\n~s", [Namespace, list_keys(Keys)]),
+    list_all(MappedKeys, MoreKeys, [NsKeys | Acc]).
+
+-spec list_keys(KeyVals :: map()) -> string().
+list_keys(KeyVals) ->
+    list_keys(maps:to_list(KeyVals), []).
+
+list_keys([], Acc) ->
+    lists:flatten(lists:reverse(Acc));
+list_keys([{K, V} | Keys], Acc) ->
+    list_keys(Keys, [io_lib:format("\t~s:~s\n", [K, V]) | Acc]).
 
 -ifdef(TEST).
 display_warning(_Fmt, _Args) ->

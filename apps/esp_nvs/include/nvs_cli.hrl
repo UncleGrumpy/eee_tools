@@ -23,5 +23,6 @@
     input_type :: file | device | undefined,
     input_path :: file:name_all(),
     verbosity = 1 :: 0..3,
-    output_file :: file:name_all()
+    output_file :: file:name_all(),
+    cmd_args :: term()
 }).

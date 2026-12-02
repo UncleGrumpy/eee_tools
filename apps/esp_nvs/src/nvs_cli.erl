@@ -38,12 +38,12 @@
 -export([main/1]).
 
 %% Needed so compiler doesn't optimize it away =(
--export([generate/1]).
+-export([generate/1, list/1]).
 
 -define(ESCRIPT_NAME, esp_nvs).
 
 -type config() :: #config{}.
--type command() :: generate.
+-type command() :: generate | list.
 -type args() :: [string()].
 
 -spec main(Args :: args()) -> no_return().
@@ -105,10 +105,20 @@ pages_to_bin(Pages, #config{size = Size} = _Config) ->
             exit_error("NVS data (~p bytes) exceeds partition size (~p bytes)", [BinLen, Size])
     end.
 
+%% @hidden
+-spec list(Config :: config()) -> ok.
+list(#config{input_path = Path, cmd_args = Lookup} = Config) ->
+    print_debug("Listing keys from ~p\n", [Path], Config),
+    case Lookup of
+        undefined ->
+            io:format("~p~n", [nvs_entry:list(Path)]);
+        {Namespace, Key} ->
+            io:format("~p~n", [nvs_entry:list(Path, to_safe_atom(Namespace), to_safe_atom(Key))])
+    end.
+
 -spec parse_cli_args(Args :: args()) -> {Cmd :: command(), #config{}}.
 parse_cli_args(Args) ->
     ConfigInit = #{
-        size => ?NVS_PARTITION_SIZE_DEFAULT,
         verbosity => 1
     },
     parse_cli_args(Args, {undefined, ConfigInit}).
@@ -118,13 +128,19 @@ parse_cli_args(Args) ->
 parse_cmd_args(undefined, _Cfg) ->
     exit_error("Missing command. See --help for usage.", []);
 parse_cmd_args(Cmd, Cfg) ->
+    DefaultSize =
+        case Cmd of
+            generate -> ?NVS_PARTITION_SIZE_DEFAULT;
+            _ -> undefined
+        end,
     Config =
         #config{
-            size = maps:get(size, Cfg, ?NVS_PARTITION_SIZE_DEFAULT),
+            size = maps:get(size, Cfg, DefaultSize),
             input_type = maps:get(input_type, Cfg),
             verbosity = maps:get(verbosity, Cfg),
             input_path = maps:get(input, Cfg),
-            output_file = maps:get(output_file, Cfg)
+            output_file = maps:get(output_file, Cfg, undefined),
+            cmd_args = maps:get(cmd_args, Cfg, undefined)
         },
     print_debug("Parsed config record:\n\t~s", [format_config_record(Config)], #config{
         verbosity = maps:get(verbosity, Cfg)
@@ -165,15 +181,28 @@ parse_cli_args([Cmd | Rest], {undefined, #{verbosity := Verbosity} = Cfg}) ->
         "generate" ->
             print_debug("Parsed command: ~s", [Cmd], #config{verbosity = Verbosity}),
             parse_cli_args(Rest, {generate, Cfg});
+        "list" ->
+            print_debug("Parsed command: ~s", [Cmd], #config{verbosity = Verbosity}),
+            parse_cli_args(Rest, {list, Cfg});
         _ ->
             exit_error("No valid command.", [])
     end;
-parse_cli_args([In, Out | Size], {Cmd, #{verbosity := Verbosity} = Cfg}) when
+parse_cli_args([Namespace, Key, In | []], {list, #{verbosity := Verbosity} = Cfg}) ->
+    Input = filename:absname(In),
+    Type = eee_lib:get_input_type(Input),
+    print_debug("Input ~s is type ~s", [Input, Type], #config{verbosity = Verbosity}),
+    parse_cmd_args(list, Cfg#{input_type => Type, input => Input, cmd_args => {Namespace, Key}});
+parse_cli_args([In | []], {list, #{verbosity := Verbosity} = Cfg}) ->
+    Input = filename:absname(In),
+    Type = eee_lib:get_input_type(Input),
+    print_debug("Input ~s is type ~s", [Input, Type], #config{verbosity = Verbosity}),
+    parse_cmd_args(list, Cfg#{input_type => Type, input => Input});
+parse_cli_args([In, Out | Size], {generate = Cmd, Cfg}) when
     not is_number(In) andalso not is_number(Out)
 ->
     Input = filename:absname(In),
     Type = eee_lib:get_input_type(Input),
-    print_debug("Input ~s is type ~p", [Input, Type], #config{verbosity = Verbosity}),
+    print_debug("Input ~s is type ~p", [Input, Type], Cfg),
     Output = filename:absname(Out),
     Filename = filename:basename(Output),
     Dir = maps:get(outdir, Cfg, filename:dirname(Output)),
@@ -188,16 +217,12 @@ parse_cli_args([In, Out | Size], {Cmd, #{verbosity := Verbosity} = Cfg}) when
         Output =:= OutFile ->
             ok;
         true ->
-            print_info("Using override path to generate output ~s", [OutFile], #config{
-                verbosity = Verbosity
-            })
+            print_info("Using override path to generate output ~s", [OutFile], Cfg)
     end,
-    print_debug("Output will be written to file ~s", [OutFile], #config{verbosity = Verbosity}),
+    print_debug("Output will be written to file ~s", [OutFile], Cfg),
     case Size of
         [] ->
-            print_info("Using default size 0x~.16B", [maps:get(size, Cfg)], #config{
-                verbosity = Verbosity
-            }),
+            print_info("Using default size 0x~.16B", [maps:get(size, Cfg)], Cfg),
             parse_cmd_args(Cmd, Cfg#{input_type => Type, input => Input, output_file => OutFile});
         [Size0 | []] ->
             Size1 =
@@ -207,15 +232,15 @@ parse_cli_args([In, Out | Size], {Cmd, #{verbosity := Verbosity} = Cfg}) when
                     {error, no_integer} ->
                         exit_error("The given size (~p) does not represent an integer", [Size0])
                 end,
-            print_debug("Decoded size ~s to ~p", [Size0, Size1], #config{verbosity = Verbosity}),
+            print_debug("Decoded size ~s to ~p", [Size0, Size1], Cfg),
             parse_cmd_args(Cmd, Cfg#{
                 input_type => Type, input => Input, output_file => OutFile, size => Size1
             });
         [_Size0 | More] ->
             exit_error("Unrecognized option ~p", [More])
     end;
-parse_cli_args([_Input | []], {Cmd, _Cfg}) ->
-    exit_error("Missing OUTPUT argument for command ~p. See --help for usage.", [Cmd]);
+parse_cli_args([_Input | []], {generate, _Cfg}) ->
+    exit_error("Missing OUTPUT argument for command generate. See --help for usage.", []);
 parse_cli_args([Unknown | _], _Cfg) ->
     exit_error("Unknown option ~p", [Unknown]).
 
@@ -281,6 +306,22 @@ format_config_record(#config{
         )
     ).
 
+-spec to_safe_atom(Term :: binary() | string()) -> atom().
+to_safe_atom(Term) when is_binary(Term) ->
+    try
+        binary_to_existing_atom(Term)
+    catch
+        _:_ ->
+            binary_to_atom(Term)
+    end;
+to_safe_atom(Term) when is_list(Term) ->
+    try
+        list_to_existing_atom(string:trim(Term, both))
+    catch
+        _:_ ->
+            list_to_atom(Term)
+    end.
+
 -ifdef(TEST).
 exit_error(Fmt, Args) ->
     Reason = io_lib:format("*** " ++ Fmt ++ "\n", Args),
@@ -309,45 +350,55 @@ print_debug(_Fmt, _Args, _Cfg) ->
 format_usage() ->
     lists:flatten([
         io_lib:format(
-            "\n  Usage: ~w [-q, --quiet] [-v, --verbose] COMMAND [CMD_OPTS] INPUT OUTPUT [SIZE] (default 0x6000)\n",
+            "\n  Usage: ~w [-q, --quiet] [-v, --verbose] COMMAND [CMD_OPTS] INPUT OUTPUT [SIZE]\n",
             [?ESCRIPT_NAME]
         ),
-        io_lib:format("\tparameters in [] are optional.\n\n", []),
-        io_lib:format("  INPUT is a csv file.\n\n", []),
+        io_lib:format("\n\t*parameters in brackets are optional.\n\n", []),
+        io_lib:format("  INPUT is a csv file or device path, depending on command.\n\n", []),
         io_lib:format(
-            "  OUTPUT may be a filename, relative or absolute path for the output. If it is a bare filename it will be\n",
+            "  OUTPUT may be a filename, relative or absolute path for the output. If it is a\n",
             []
         ),
         io_lib:format(
-            "\twritten to the current working directory or inside --outdir, if supplied.\n\n",
+            "\tbare filename it will be written to the current working directory or inside --outdir,\n",
             []
         ),
         io_lib:format(
-            "  *SIZE option must be a multiple of 4096 bytes, if none is given the default 0x~.16B will be used, this is\n",
+            "\tif supplied. (not used by the list command)\n\n",
+            []
+        ),
+        io_lib:format(
+            "  *SIZE option must be a multiple of 4096 bytes, if none is given the default 0x~.16B \n",
             [?NVS_PARTITION_SIZE_DEFAULT]
         ),
         io_lib:format(
-            "\tthe size used for AtomVM release images and default builds. The minimum partition size is 0x3000 or\n",
+            "\twill be used, this is the size used for AtomVM release images and default builds.\n",
             []
         ),
         io_lib:format(
-            "\t12kB (12288 bytes) for read-write support. Partitions of size 0x1000 (4kB) or 0x2000 (8kB) are\n",
+            "\tThe minimum partition size is 0x3000 or 12kB (12288 bytes) for read-write support.\n",
             []
         ),
-        io_lib:format("\tsupported, but they will be read-only at runtime.\n\n", []),
+        io_lib:format(
+            "\tPartitions of size 0x1000 (4kB) or 0x2000 (8kB) are supported, but they will\n", []
+        ),
+        io_lib:format("\tbe read-only at runtime.\n\n", []),
         io_lib:format("  Commands:\n", []),
         io_lib:format(
-            "\tgenerate:  Generate a Non-Volatile Storage binary partition from a csv file.\n\n", []
+            "\tgenerate:\tGenerate a Non-Volatile Storage binary partition from a csv file.\n\n", []
         ),
-        io_lib:format("\t\tCommand Options:\n", []),
+        io_lib:format("\t\t\tCommand Options:\n", []),
         io_lib:format(
-            "\t\t--outdir:\tOverrides any leading path in the output file parameter, using this path\n",
+            "\t\t\t--outdir:  Overrides any leading path in the output file parameter,\n",
             []
         ),
+        io_lib:format("\t\t\t\tusing this path with the output file basename. (Optional\n", []),
+        io_lib:format("\t\t\t\tfor ESP-IDF nvs_partition_gen.py compatibility)\n\n", []),
         io_lib:format(
-            "\t\t\t\twith the output file basename. (Optional for ESP-IDF nvs_partition_gen.py\n\t\t\t\tcompatibility)\n\n",
-            []
+            "\tlist [Namespace Key]:\tDisplay the key-value pairs stored on flash grouped by\n", []
         ),
+        io_lib:format("\t\t\t\tnamespace, or display the value of a specific key within a\n", []),
+        io_lib:format("\t\t\t\tnamespace.\n\n", []),
         io_lib:format("  Options:\n", []),
         io_lib:format(
             "\t-v, --verbose:\tIncrease verbosity (may be repeated for debug output)\n", []
