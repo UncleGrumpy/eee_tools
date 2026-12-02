@@ -54,17 +54,6 @@
 %% API Functions
 %%===================================================================
 
-%%----------------------------------------------------------------------------
-%% @param EntryMap an esp_nvs:entry_list/0
-%% @returns
-%% @doc Encodes a list of `t:esp_nvs:entry_map/0' to a list of binary encoded entries
-%%
-%% This function will take a list of `t:esp_nvs:entry_map/0' and will encode all of the entries into
-%% a list of `nvs_entry:packed_kv()' starting from name space index 0. No `ns_idx/0' is returned,
-%% so no further key can be safely added using `encode/5' unless the last namespace is known.
-%% @since 0.1.0
-%% @end
-%%-----------------------------------------------------------------------------
 -spec encode_maps(KVmaps :: esp_nvs:entry_list()) -> EntryList :: [nvs_entry:packed_kv()].
 encode_maps(KVmaps) ->
     encode_maps(KVmaps, 0, []).
@@ -77,7 +66,7 @@ encode_maps(KVmaps) ->
 encode_maps([], _NsIdx, Acc) when length(Acc) >= 1 ->
     lists:reverse(Acc);
 encode_maps([], _NsIdx, []) ->
-    error({badarg, "no entries"});
+    error({badarg, no_entries});
 encode_maps([Entry | Entries], NsIdx, Acc) ->
     Key = maps:get(key, Entry),
     Type = maps:get(type, Entry),
@@ -97,13 +86,11 @@ encode_maps([Entry | Entries], NsIdx, Acc) ->
 %% @since 0.1.0
 %% @end
 %%-----------------------------------------------------------------------------
-%% 32-Byte packed_kv header reference:
-%% <<NameSpace:1/byte, Type:1/byte, Span:1/byte, ChunkIndex:1/byte, Crc32:4/byte, Key:16/byte, Value:8/byte>>
 -spec encode(
-    Key :: esp_nvs:entry_key() | binary(),
+    Key :: esp_nvs:entry_key(),
     Type :: esp_nvs:entry_type(),
     Encoding :: esp_nvs:encoding(),
-    Value :: esp_nvs:entry_value(),
+    Value :: esp_nvs:entry_value() | term(),
     NsIdx :: ns_idx()
 ) -> {PackedEntry :: packed_kv(), NameSpace :: ns_idx()}.
 encode(Key, Type, Encoding, Value, NsIdx) when is_atom(Key) ->
@@ -194,7 +181,7 @@ encode(Key, data, binary, Value, NsIdx) when is_binary(Value) andalso byte_size(
 encode(Key, data, _Encoding, Atom, NsIdx) when is_atom(Atom) ->
     encode(Key, data, _Encoding, atom_to_binary(Atom), NsIdx);
 encode(Key, data, binary, Value, _NsIdx) when is_binary(Value) ->
-    error({nvs_binary_size_exceeded, {Key, Value}});
+    error({nvs_binary_size_exceeded, {Key, byte_size(Value)}});
 encode(Key, data, Encoding, Value, NsIdx) ->
     display_warning(
         "Encoding ~w found, AtomVM only supports binary blob retrieval,\n"
@@ -238,7 +225,7 @@ pad_entry(Entry) ->
     {Span, <<Entry:DataSize/binary, Pad:PadLen/binary>>}.
 
 %% Pad (<<16#ff>>) primitive values to 8 bytes
--spec pad_primitive(Value :: binary()) -> PaddedValue :: esp_nvs:entry_value().
+-spec pad_primitive(Value :: binary()) -> PaddedValue :: binary().
 pad_primitive(Value) ->
     DataSize = byte_size(Value),
     case DataSize of
@@ -253,7 +240,7 @@ pad_primitive(Value) ->
     end.
 
 %% Key padding (<<16#00>>) or truncation, convert binary "Key" of any length to 16 bytes.
--spec pad_key(Key :: binary()) -> esp_nvs:entry_key().
+-spec pad_key(Key :: binary()) -> esp_nvs:encoded_key().
 pad_key(Key) ->
     KeyLen = byte_size(Key),
     case KeyLen > ?NVS_KEY_CHARS of
@@ -274,7 +261,7 @@ pad_key(Key) ->
                 true ->
                     PadLen = ?NVS_KEY_CHARS + 1 - KeyLen,
                     Pad = binary:copy(?PAD_KEY, PadLen),
-                    <<Key:KeyLen/binary, Pad:PadLen/binary>>
+                    <<Key:KeyLen/binary, Pad/binary>>
             end
     end.
 

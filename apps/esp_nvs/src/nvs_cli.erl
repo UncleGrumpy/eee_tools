@@ -32,6 +32,7 @@
 %%-------------------------------------------------------------------
 -module(nvs_cli).
 -include("esp_nvs.hrl").
+-include("nvs_cli.hrl").
 -include_lib("kernel/include/file.hrl").
 
 -export([main/1]).
@@ -40,14 +41,6 @@
 -export([generate/1]).
 
 -define(ESCRIPT_NAME, esp_nvs).
-
--record(config, {
-    size = ?NVS_PARTITION_SIZE_DEFAULT :: pos_integer(),
-    input_type :: file | device | undefined,
-    input_path :: file:name_all(),
-    verbosity = 1 :: 0..3,
-    output_file :: file:name_all()
-}).
 
 -type config() :: #config{}.
 -type command() :: generate.
@@ -59,7 +52,7 @@ main(Args) ->
     %% Example Args: nvs_cli:main(["generate", "nvs_data.csv", "nvs.bin"])
     {Cmd, Config} = parse_cli_args(Args),
     try
-        print_info("===> Executing task ~p...", [Cmd], Config),
+        print_info("Executing task: ~p...", [Cmd], Config),
         ok = ?MODULE:Cmd(Config)
     catch
         _:Error:S ->
@@ -73,15 +66,15 @@ generate(
     #config{size = Size, input_type = Type, input_path = File, output_file = Out} = Config
 ) when Type =:= file ->
     {ok, Entries} = nvs_csv:read_file(File),
-    print_info("===> Read csv file...", [], Config),
-    print_debug("===> Parsed entries: ~p", [Entries], Config),
+    print_info("Read csv file...", [], Config),
+    print_debug("Parsed entries: ~p", [Entries], Config),
     PackedEntries = nvs_entry:encode_maps(Entries),
-    print_debug("===> Packed binary entries:\n\t~p", [PackedEntries], Config),
+    print_debug("Packed binary entries:\n\t~p", [PackedEntries], Config),
     InitialPage =
         case nvs_page:init(Size) of
             {ok, {readonly, {InitialPage1, _NumPages}}} ->
                 print_notice(
-                    "===> Warning! NVS size 0x~.16B is less than 0x3000, NVS will be read-only",
+                    "Warning! NVS size 0x~.16B is less than 0x3000, NVS will be read-only",
                     [Size],
                     Config
                 ),
@@ -89,13 +82,13 @@ generate(
             {ok, {InitialPage0, _NumPages0}} ->
                 InitialPage0
         end,
-    print_info("===> NVS page initialized...", [], Config),
+    print_info("NVS page initialized...", [], Config),
     Pages = nvs_page:insert_entries(PackedEntries, InitialPage, []),
-    print_info("===> Entries inserted into page record", [], Config),
+    print_info("Entries inserted into page record", [], Config),
     Bin = pages_to_bin(Pages, Config),
-    print_info("===> Generating binary data complete...", [], Config),
+    print_info("Generating binary data complete...", [], Config),
     ok = efile:write(Out, Bin, binary),
-    print_notice("===> Wrote NVS binary to ~s.\n", [Out], Config),
+    print_notice("Wrote NVS binary to ~s.\n", [Out], Config),
     ok;
 generate(
     #config{output_file = _Out, input_path = _Device, size = _Size, input_type = device} = _Config
@@ -133,7 +126,7 @@ parse_cmd_args(Cmd, Cfg) ->
             input_path = maps:get(input, Cfg),
             output_file = maps:get(output_file, Cfg)
         },
-    print_debug("===> Parsed config record:\n\t~s", [format_config_record(Config)], #config{
+    print_debug("Parsed config record:\n\t~s", [format_config_record(Config)], #config{
         verbosity = maps:get(verbosity, Cfg)
     }),
     {Cmd, Config}.
@@ -165,22 +158,22 @@ parse_cli_args(["-vvv" | Rest], {Cmd, #{verbosity := Verbosity} = Cfg}) ->
     parse_cli_args(Rest, {Cmd, Cfg#{verbosity => maybe_more_verbose(Verbosity, 3)}});
 parse_cli_args(["--outdir", Dir | Rest], {Cmd, #{verbosity := Verbosity} = Cfg}) ->
     OutDir = filename:absname(Dir),
-    print_debug("===> Using output dir: ~s", [OutDir], #config{verbosity = Verbosity}),
+    print_debug("Using output dir: ~s", [OutDir], #config{verbosity = Verbosity}),
     parse_cli_args(Rest, {Cmd, Cfg#{outdir => OutDir}});
 parse_cli_args([Cmd | Rest], {undefined, #{verbosity := Verbosity} = Cfg}) ->
     case Cmd of
         "generate" ->
-            print_debug("===> Parsed command: ~s", [Cmd], #config{verbosity = Verbosity}),
+            print_debug("Parsed command: ~s", [Cmd], #config{verbosity = Verbosity}),
             parse_cli_args(Rest, {generate, Cfg});
         _ ->
-            exit_error("No valid command", [])
+            exit_error("No valid command.", [])
     end;
 parse_cli_args([In, Out | Size], {Cmd, #{verbosity := Verbosity} = Cfg}) when
     not is_number(In) andalso not is_number(Out)
 ->
     Input = filename:absname(In),
     Type = get_input_type(Input),
-    print_debug("===> Input ~s is type ~p", [Input, Type], #config{verbosity = Verbosity}),
+    print_debug("Input ~s is type ~p", [Input, Type], #config{verbosity = Verbosity}),
     Output = filename:absname(Out),
     Filename = filename:basename(Output),
     Dir = maps:get(outdir, Cfg, filename:dirname(Output)),
@@ -195,14 +188,14 @@ parse_cli_args([In, Out | Size], {Cmd, #{verbosity := Verbosity} = Cfg}) when
         Output =:= OutFile ->
             ok;
         true ->
-            print_info("===> Using override path to generate output ~s", [OutFile], #config{
+            print_info("Using override path to generate output ~s", [OutFile], #config{
                 verbosity = Verbosity
             })
     end,
-    print_debug("===> Output will be written to file ~s", [OutFile], #config{verbosity = Verbosity}),
+    print_debug("Output will be written to file ~s", [OutFile], #config{verbosity = Verbosity}),
     case Size of
         [] ->
-            print_info("===> Using default size 0x~.16B", [maps:get(size, Cfg)], #config{
+            print_info("Using default size 0x~.16B", [maps:get(size, Cfg)], #config{
                 verbosity = Verbosity
             }),
             parse_cmd_args(Cmd, Cfg#{input_type => Type, input => Input, output_file => OutFile});
@@ -214,7 +207,7 @@ parse_cli_args([In, Out | Size], {Cmd, #{verbosity := Verbosity} = Cfg}) when
                     {error, no_integer} ->
                         exit_error("The given size (~p) does not represent an integer", [Size0])
                 end,
-            print_debug("===> Decoded size ~s to ~p", [Size0, Size1], #config{verbosity = Verbosity}),
+            print_debug("Decoded size ~s to ~p", [Size0, Size1], #config{verbosity = Verbosity}),
             parse_cmd_args(Cmd, Cfg#{
                 input_type => Type, input => Input, output_file => OutFile, size => Size1
             });
@@ -232,13 +225,13 @@ maybe_more_verbose(0) ->
 maybe_more_verbose(Num) when Num =< 2 ->
     NewVerbosity = Num + 1,
     print_notice(
-        "===> ~p: ~s mode enabled", [?ESCRIPT_NAME, get_verbosity(NewVerbosity)], #config{
+        "~p: ~s mode enabled", [?ESCRIPT_NAME, get_verbosity(NewVerbosity)], #config{
             verbosity = NewVerbosity
         }
     ),
     NewVerbosity;
 maybe_more_verbose(_Num) ->
-    print_notice("===> Notice: 'verbose' used more than twice options as no effect", [], #config{
+    print_notice("Notice: 'verbose' used more than twice options as no effect", [], #config{
         verbosity = 3
     }),
     3.
@@ -250,20 +243,20 @@ maybe_more_verbose(Num, Increase) when Num =< 2 ->
     NewVerbosity = Num + Increase,
     case NewVerbosity of
         NewVerbosity when NewVerbosity > 3 ->
-            print_notice("===> Notice: 'verbose' used more than twice has no effect", [], #config{
+            print_notice("Notice: 'verbose' used more than twice has no effect", [], #config{
                 verbosity = 3
             }),
             3;
         _ ->
             print_info(
-                "===> ~p: ~s mode enabled", [?ESCRIPT_NAME, get_verbosity(NewVerbosity)], #config{
+                "~p: ~s mode enabled", [?ESCRIPT_NAME, get_verbosity(NewVerbosity)], #config{
                     verbosity = NewVerbosity
                 }
             ),
             NewVerbosity
     end;
 maybe_more_verbose(_Num, _) ->
-    print_notice("===> Notice: 'verbose' used more than twice options has no effect", [], #config{
+    print_notice("Notice: 'verbose' used more than twice options has no effect", [], #config{
         verbosity = 3
     }),
     3.
@@ -304,7 +297,7 @@ format_config_record(#config{
 -ifdef(TEST).
 exit_error(Fmt, Args) ->
     Reason = io_lib:format("*** " ++ Fmt ++ "\n", Args),
-    error({test_failed, Reason}).
+    error({test_failed, lists:flatten(Reason)}).
 -else.
 exit_error(Fmt, Args) ->
     io:format(standard_error, "*** " ++ Fmt ++ "\n", Args),
@@ -312,17 +305,17 @@ exit_error(Fmt, Args) ->
 -endif.
 
 print_notice(Fmt, Args, #config{verbosity = Log}) when Log >= 1 ->
-    io:format(Fmt ++ "\n", Args);
+    io:format("===> " ++ Fmt ++ "\n", Args);
 print_notice(_Fmt, _Args, _Cfg) ->
     ok.
 
 print_info(Fmt, Args, #config{verbosity = Log}) when Log >= 2 ->
-    io:format(Fmt ++ "\n", Args);
+    io:format("---> " ++ Fmt ++ "\n", Args);
 print_info(_Fmt, _Args, _Cfg) ->
     ok.
 
 print_debug(Fmt, Args, #config{verbosity = Log}) when Log >= 3 ->
-    io:format(Fmt ++ "\n", Args);
+    io:format("DEBUG: " ++ Fmt ++ "\n", Args);
 print_debug(_Fmt, _Args, _Cfg) ->
     ok.
 
