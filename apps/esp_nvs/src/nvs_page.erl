@@ -54,7 +54,7 @@
 %% This will initialize the NVS page allocator with version 2 formatting, this is the version used
 %% by AtomVM.
 %%
-%% @equiv `init(2, Size)'
+%% @equiv init(2, Size)
 %% @since 0.1.0
 %% @end
 %%-----------------------------------------------------------------------------
@@ -101,7 +101,7 @@ init(Version, Size) ->
 %% @returns an initialized page record
 %% @doc Generate a version 2 initialized page record
 %%
-%% @equiv `new_page(2, PageNum, NumPages)'
+%% @equiv new_page(2, PageNum, NumPages)
 %% @since 0.1.0
 %% @end
 %%-----------------------------------------------------------------------------

@@ -6,8 +6,8 @@ SPDX-License-Identifier: Apache-2.0 OR LGPL-2.1-or-later
 
 # esp_partition
 
-The escript can be used to read and parse binary partitions as well as generate ESP32 partition table
-binary files from csv template files.
+The escript can be used to read and parse binary partitions as well as generate ESP32 partition
+table binary files from csv template files, part of the [eee_tools](/index.html) suite.
 
 ## Build
 
