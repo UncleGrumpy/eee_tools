@@ -26,12 +26,16 @@
 %% @end
 %%-------------------------------------------------------------------
 -module(eee_lib).
+-include_lib("kernel/include/file.hrl").
 
 -export([
     parse_int_string/1,
     port_execute_log/3, port_execute_log/4,
     port_execute_simple/2, port_execute_simple/3,
-    reverse_endian/1
+    reverse_endian/1,
+    get_input_type/1,
+    find_esptool/0,
+    get_tempfile/1
 ]).
 
 %%-------------------------------------------------------------------
@@ -258,6 +262,76 @@ reverse_endian(Binary) when is_binary(Binary) ->
     Size = byte_size(Binary) * 8,
     <<X:Size/integer-little>> = Binary,
     <<X:Size/integer-big>>.
+
+%%-------------------------------------------------------------------
+%% @param Path to the input
+%% @returns type of the input specified by Path
+%% @doc Return the type of an input path.
+%%
+%% This is either file or device, or an error will be raised.
+%%
+%% @since 0.1.0
+%% @end
+%%-------------------------------------------------------------------
+-spec get_input_type(Path :: file:name_all() | file:io_device()) -> file | device.
+get_input_type(Path) ->
+    case file:read_file_info(Path) of
+        {ok, #file_info{type = device}} ->
+            device;
+        {ok, #file_info{type = regular}} ->
+            file;
+        {ok, _} ->
+            error({unsupported_type, Path});
+        {error, Reason} ->
+            error({file_info_failure, {Path, Reason}})
+    end.
+
+%%-------------------------------------------------------------------
+%% @returns the path to esptool or `false'
+%% @doc Find `esptool' (or `esptool.py') in path, if it exists
+%%
+%% @since 0.1.0
+%% @end
+%%-------------------------------------------------------------------
+-spec find_esptool() -> string() | false.
+find_esptool() ->
+    try port_execute_simple("which", ["esptool"], 1000) of
+        {ok, Tool0} ->
+            string:trim(Tool0)
+    catch
+        _:_ ->
+            try
+                {ok, Tool1} = port_execute_simple("which", ["esptool.py"], 1000),
+                string:trim(Tool1)
+            catch
+                _:_ ->
+                    case os:getenv("IDF_PYTHON_ENV_PATH") of
+                        false -> false;
+                        Path -> filename:join(Path, "bin/esptool.py")
+                    end
+            end
+    end.
+
+%%-------------------------------------------------------------------
+%% @param Base pattern to generate tempfile name
+%% @returns the path to newly created tempfile from base pattern
+%% @doc create a tempfile in the environments temp directory
+%%
+%% Creates a tempfile in the environment temp directory from the base
+%% name given appending a string of 6 random characters. An error will
+%% be raised on failures.
+%% @since 0.1.0
+%% @end
+%%-------------------------------------------------------------------
+-spec get_tempfile(Pattern :: string()) -> Path :: string().
+get_tempfile(Pattern) ->
+    try port_execute_simple("mktemp", ["-t", Pattern ++ ".XXXXXX"], 1000) of
+        {ok, Temp} -> Temp;
+        ok -> error({mktemp, failed})
+    catch
+        _:Reason ->
+            error({mktemp, Reason})
+    end.
 
 %%===================================================================
 %% Internal Functions

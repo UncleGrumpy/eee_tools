@@ -31,7 +31,7 @@
 %%-------------------------------------------------------------------
 -module(esp_device_flash).
 
--export([get_partition_table/4, read/6]).
+-export([get_partition_table/4, read/6, read_at/2]).
 
 %%-----------------------------------------------------------------------------
 %% @param Esptool the full path to esptool.py
@@ -55,6 +55,71 @@
     PartitionData :: binary().
 get_partition_table(Esptool, Port, File, LogFile) ->
     read("0x8000", "0xC00", Esptool, Port, File, LogFile).
+
+%%-----------------------------------------------------------------------------
+%% @param Begin Flash address to begin reading from
+%% @param Size Size of flash partition to be read
+%% @returns Binary partition data
+%% @doc Read arbitrary device flash ranges
+%%
+%% Searches the path for "esptool" or "esptool.py", creates tempfiles for dump
+%% and log file in the $TMPDIR using formats "nvs.dumpXXXXXX" and
+%% "nvs_dump.logXXXXXX".
+%% @equiv read(Begin, Size, "esptool", "auto", Tmp, Log)
+%% @since 0.1.0
+%% @end
+%%-----------------------------------------------------------------------------
+-spec read_at(Begin :: non_neg_integer(), Size :: non_neg_integer()) -> {ok, Data :: binary()}.
+read_at(Begin, Size) when is_list(Begin) ->
+    case eee_lib:parse_int_string(Begin) of
+        {ok, Val} ->
+            read_at(Val, Size);
+        Error ->
+            Error
+    end;
+read_at(Begin, Size) when is_list(Size) ->
+    case eee_lib:parse_int_string(Size) of
+        {ok, Val} ->
+            read_at(Begin, Val);
+        Error ->
+            Error
+    end;
+read_at(Begin, _Size) when false =:= is_integer(Begin); Begin < 0 ->
+    error({badarg, {offset, Begin}});
+read_at(_Begin, Size) when false =:= is_integer(size); Size =< 0 ->
+    error({badarg, {size_bytes, Size}});
+read_at(Begin, Size) ->
+    EspTool =
+        case os:find_executable("esptool") of
+            false ->
+                case os:find_executable("esptool.py") of
+                    false ->
+                        error({not_found, esptool});
+                    Esptoolpy ->
+                        Esptoolpy
+                end;
+            Esptool0 ->
+                Esptool0
+        end,
+    Cmd =
+        case os:find_executable("mktemp") of
+            false ->
+                error({not_found, mktemp});
+            Mktemp ->
+                Mktemp
+        end,
+    Tmp =
+        case eee_lib:port_execute_simple(Cmd, ["-t", "nvs.dump.XXXXXX"], 1000) of
+            {ok, T} -> T;
+            ok -> error(mktemp_failed)
+        end,
+    Log =
+        case eee_lib:port_execute_simple(Cmd, ["-t", "nvs_dump.log.XXXXXX"], 1000) of
+            {ok, L} -> L;
+            ok -> error(mktemp_failed)
+        end,
+    Result = read(Begin, Size, EspTool, auto, Tmp, Log),
+    {ok, Result}.
 
 %%-----------------------------------------------------------------------------
 %% @param Begin Flash address to begin reading from

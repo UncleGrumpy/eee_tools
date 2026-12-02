@@ -172,7 +172,7 @@ parse_cli_args([In, Out | Size], {Cmd, #{verbosity := Verbosity} = Cfg}) when
     not is_number(In) andalso not is_number(Out)
 ->
     Input = filename:absname(In),
-    Type = get_input_type(Input),
+    Type = eee_lib:get_input_type(Input),
     print_debug("Input ~s is type ~p", [Input, Type], #config{verbosity = Verbosity}),
     Output = filename:absname(Out),
     Filename = filename:basename(Output),
@@ -268,19 +268,6 @@ get_verbosity(Num) ->
         1 -> notice;
         2 -> info;
         Num when Num >= 3 -> debug
-    end.
-
--spec get_input_type(Path :: file:name_all() | file:io_device()) -> file | device.
-get_input_type(Path) ->
-    case file:read_file_info(Path) of
-        {ok, #file_info{type = device}} ->
-            device;
-        {ok, #file_info{type = regular}} ->
-            file;
-        {ok, _} ->
-            exit_error("~p is not a supported input file or device path", [Path]);
-        {error, Reason} ->
-            exit_error("Failed to read ~p for reason: ~p", [Path, Reason])
     end.
 
 -spec format_config_record(Config :: #config{}) -> string().
