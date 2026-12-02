@@ -33,6 +33,7 @@
 
 -export_type([
     encoding/0,
+    encoded_key/0,
     encoded_type/0,
     entry_key/0,
     entry_type/0,
@@ -47,6 +48,7 @@
     u8 | binary | bin_idx | undefined.
 -type encoded_type() :: 16#01 | 16#42 | 16#48 | 16#ff.
 -type entry_key() :: atom() | binary().
+-type encoded_key() :: <<_:128>>.
 -type entry_type() :: data | file | namespace.
 -type entry_value() :: binary() | undefined.
 -type version() :: <<_:8>>.

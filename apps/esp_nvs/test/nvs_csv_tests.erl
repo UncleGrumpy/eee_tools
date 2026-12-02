@@ -48,3 +48,29 @@ nvs_csv_read_entries_test() ->
     ?assertEqual(data, maps:get(type, Entry2)),
     ?assertEqual(binary, maps:get(encoding, Entry2)),
     ?assertEqual(<<"AtomVM NVS Test">>, maps:get(value, Entry2)).
+
+%%-------------------------------------------------------------------
+%% nvs_csv:read_file/1 error path tests
+%%-------------------------------------------------------------------
+nvs_csv_empty_file_test() ->
+    Unique = integer_to_list(erlang:unique_integer([positive])),
+    Filename = filename:absname("test_nvs_empty_" ++ Unique ++ ".csv"),
+    try
+        ok = file:write_file(Filename, <<>>, [write]),
+        ?assertError({no_nvs_entries, Filename}, nvs_csv:read_file(Filename))
+    after
+        file:delete(Filename)
+    end.
+
+nvs_csv_no_header_file_test() ->
+    %% CSV without the standard IDF header row is returned as raw data
+    CsvContent = "foo,data,binary,42\n",
+    Unique = integer_to_list(erlang:unique_integer([positive])),
+    Filename = filename:absname("test_nvs_noheader_" ++ Unique ++ ".csv"),
+    try
+        ok = file:write_file(Filename, CsvContent, [write]),
+        {ok, Entries} = nvs_csv:read_file(Filename),
+        ?assertEqual(1, length(Entries))
+    after
+        file:delete(Filename)
+    end.

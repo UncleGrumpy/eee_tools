@@ -6,7 +6,8 @@ SPDX-License-Identifier: Apache-2.0 OR LGPL-2.1-or-later
 
 # esp_nvs
 
-An escript and library for working with ESP32 Non-Volatile Storage partitions.
+An escript and library for working with ESP32 Non-Volatile Storage partitions, part of the
+[eee_tools](/index.html) suite.
 
 This tool currently supports manipulating version 2 format NVS partitions. Encryption is not
 (_yet_) supported.
@@ -309,8 +310,8 @@ BinaryPartition = nvs_page:build_partition(PageRecords, PartitionSize),
 #### Saving the binary to disk
 
 The generated binary can be written to disk (for later flashing to a device) using `efile:write/3`
-available in [`eee_lib`](../eee_lib/eee_lib.md). This function will work both on OTP's BEAM and AtomVM, here is
-the spec:
+available in [`eee_lib`](./eee_lib.html). This function will work both on OTP's BEAM and
+AtomVM:
 
 ```erlang
 -spec write(

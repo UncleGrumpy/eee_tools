@@ -1,4 +1,4 @@
-%% unit tests for eee_lib module
+%% unit tests for eee_lib module - extended coverage
 %% This is part of eee_tools
 %%
 %% Copyright (c) 2025 Winford (Uncle Grumpy) <winford@object.stream>
@@ -48,7 +48,10 @@ parse_int_string_errors_test() ->
     [
         ?assertEqual({error, no_integer}, eee_lib:parse_int_string("")),
         ?assertEqual({error, no_integer}, eee_lib:parse_int_string("eight")),
-        ?assertEqual({error, malformed_hex_integer}, eee_lib:parse_int_string("0x one hundred")),
+        ?assertEqual(
+            {error, malformed_hex_integer},
+            eee_lib:parse_int_string("0x one hundred")
+        ),
         ?assertEqual({error, no_integer}, eee_lib:parse_int_string("onek")),
         ?assertEqual({error, no_integer}, eee_lib:parse_int_string("BOMB")),
         ?assertEqual({error, no_integer}, eee_lib:parse_int_string("KB")),
@@ -59,17 +62,131 @@ parse_int_string_invalid_test() ->
     [
         ?assertEqual({error, no_integer}, eee_lib:parse_int_string(atom)),
         ?assertEqual({error, no_integer}, eee_lib:parse_int_string(<<>>)),
-        ?assertEqual({error, no_integer}, eee_lib:parse_int_string(#{size => 4, mod => "kb"}))
+        ?assertEqual(
+            {error, no_integer},
+            eee_lib:parse_int_string(#{size => 4, mod => "kb"})
+        )
     ].
 
 reverse_endian_test() ->
     [
         ?assertEqual(
-            <<0, 64, 0, 127, 0, 0, 0, 1>>, eee_lib:reverse_endian(<<1, 0, 0, 0, 127, 0, 64, 0>>)
+            <<0, 64, 0, 127, 0, 0, 0, 1>>,
+            eee_lib:reverse_endian(<<1, 0, 0, 0, 127, 0, 64, 0>>)
         ),
         ?assertNotEqual(<<1, 0, 1, 0>>, eee_lib:reverse_endian(<<1, 0, 1, 0>>)),
         ?assertEqual(<<>>, eee_lib:reverse_endian(<<>>)),
         ?assertEqual(<<1>>, eee_lib:reverse_endian(<<1>>)),
-        ?assertEqual(<<$r, $a, $d, $a, $r>>, eee_lib:reverse_endian(<<$r, $a, $d, $a, $r>>)),
-        ?assertEqual(<<$o, $l, $l, $e, $h>>, eee_lib:reverse_endian(<<$h, $e, $l, $l, $o>>))
+        ?assertEqual(
+            <<$r, $a, $d, $a, $r>>,
+            eee_lib:reverse_endian(<<$r, $a, $d, $a, $r>>)
+        ),
+        ?assertEqual(
+            <<$o, $l, $l, $e, $h>>,
+            eee_lib:reverse_endian(<<$h, $e, $l, $l, $o>>)
+        )
     ].
+
+%%-------------------------------------------------------------------
+%% eee_lib:get_input_type/1 tests
+%%-------------------------------------------------------------------
+get_input_type_regular_file_test() ->
+    Path = "/tmp/eee_lib_test_regular_file.txt",
+    ok = file:write_file(Path, <<>>, [write]),
+    try
+        ?assertEqual(file, eee_lib:get_input_type(Path))
+    after
+        file:delete(Path)
+    end.
+
+get_input_type_nonexistent_test() ->
+    ?assertError(
+        {file_info_failure, _},
+        eee_lib:get_input_type("/nonexistent/path/file.txt")
+    ).
+
+get_input_type_directory_test() ->
+    ?assertError({unsupported_type, _}, eee_lib:get_input_type("/tmp")).
+
+%%-------------------------------------------------------------------
+%% eee_lib:get_tempfile/1 tests
+%%-------------------------------------------------------------------
+get_tempfile_creates_file_test() ->
+    TempPath = eee_lib:get_tempfile("eee_test"),
+    ?assert(is_list(TempPath)),
+    ?assert(lists:prefix("eee_test", filename:basename(TempPath))),
+    ok = file:delete(TempPath).
+
+%%-------------------------------------------------------------------
+%% eee_lib:port_execute_simple/2 and /3 tests
+%%-------------------------------------------------------------------
+port_execute_simple_echo_test() ->
+    ?assertMatch(
+        {ok, "hello"},
+        eee_lib:port_execute_simple("echo", ["hello"], 5000)
+    ).
+
+port_execute_simple_true_test() ->
+    ?assertEqual(ok, eee_lib:port_execute_simple("true", [], 5000)).
+
+port_execute_simple_nonexistent_cmd_test() ->
+    ?assertError(
+        {enoent, _},
+        eee_lib:port_execute_simple("nonexistent_command_xyz", [], 1000)
+    ).
+
+%%-------------------------------------------------------------------
+%% eee_lib:port_execute_log/3 tests
+%%-------------------------------------------------------------------
+port_execute_log_to_none_test() ->
+    %% When LogFile is 'none', should return {ok, Output}
+    ?assertMatch(
+        {ok, "hello"},
+        eee_lib:port_execute_log("echo", ["hello"], none, 5000)
+    ).
+
+port_execute_log_to_file_test() ->
+    Unique = integer_to_list(erlang:unique_integer([positive])),
+    LogFile = "/tmp/eee_lib_log_test_" ++ Unique ++ ".log",
+    try
+        ?assertEqual(ok, eee_lib:port_execute_log("echo", ["hello"], LogFile, 5000)),
+        {ok, Content} = file:read_file(LogFile),
+        %% Should contain the command name and timestamp
+        ?assert(string:str(binary_to_list(Content), "echo") > 0)
+    after
+        file:delete(LogFile)
+    end.
+
+port_execute_log_nonexistent_cmd_test() ->
+    ?assertError(
+        {enoent, _},
+        eee_lib:port_execute_log("nonexistent_cmd_xyz", [], none, 5000)
+    ).
+
+%%-------------------------------------------------------------------
+%% eee_lib:find_esptool/0 tests
+%%-------------------------------------------------------------------
+find_esptool_returns_string_or_false_test() ->
+    Result = eee_lib:find_esptool(),
+    ?assert(is_list(Result) orelse Result =:= false).
+
+%%-------------------------------------------------------------------
+%% eee_lib:reverse_endian roundtrip tests
+%%-------------------------------------------------------------------
+reverse_endian_roundtrip_empty_test() ->
+    ?assertEqual(
+        <<>>,
+        eee_lib:reverse_endian(eee_lib:reverse_endian(<<>>))
+    ).
+
+reverse_endian_roundtrip_single_test() ->
+    ?assertEqual(
+        <<1>>,
+        eee_lib:reverse_endian(eee_lib:reverse_endian(<<1>>))
+    ).
+
+reverse_endian_roundtrip_multi_test() ->
+    ?assertEqual(
+        <<1, 2, 3, 4, 5>>,
+        eee_lib:reverse_endian(eee_lib:reverse_endian(<<1, 2, 3, 4, 5>>))
+    ).

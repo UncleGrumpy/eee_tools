@@ -22,6 +22,7 @@
 
 -module(nvs_partition_SUITE).
 -include("esp_nvs.hrl").
+-include("nvs_cli.hrl").
 -include_lib("common_test/include/ct.hrl").
 -include_lib("eunit/include/eunit.hrl").
 
@@ -123,14 +124,6 @@ nvs_page_verify_entry_bitmap(_Config) ->
     ExpectBitmap = <<16#aa, 16#ea, Pad/binary>>,
     ?assertEqual(ExpectBitmap, Bitmap).
 
--record(config, {
-    size = ?NVS_PARTITION_SIZE_DEFAULT :: pos_integer(),
-    input_type :: file | device | undefined,
-    input_path :: file:name_all(),
-    verbosity = 0 :: 0..3,
-    output_file :: file:name_all()
-}).
-
 nvs_cli_functions(Config) ->
     Out = filename:join(?config(priv_dir, Config), "nvs.bin"),
     CsvFile = filename:join(?config(priv_dir, Config), "nvs_partition.csv"),
@@ -141,8 +134,8 @@ nvs_cli_functions(Config) ->
 
         Args = ["-q", "generate", CsvFile, Out, "0x6000"],
         {Cmd, Cfg} = nvs_cli:parse_cli_args(Args),
-        ?assertEqual(generate, Cmd),
-        ?assertEqual(true, is_record(Cfg, config)),
+        ?assertEqual(Cmd, generate),
+        ?assertEqual(erlang:is_record(Cfg, config), true),
         ExpectCfg = #config{
             size = 24576, input_type = file, input_path = CsvFile, verbosity = 0, output_file = Out
         },
@@ -158,4 +151,5 @@ nvs_cli_functions(Config) ->
     after
         file:delete(CsvFile),
         file:delete(Out)
-    end.
+    end,
+    ok.

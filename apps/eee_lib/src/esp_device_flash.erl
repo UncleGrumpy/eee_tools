@@ -31,12 +31,12 @@
 %%-------------------------------------------------------------------
 -module(esp_device_flash).
 
--export([get_partition_table/4, read/6]).
+-export([get_partition_table/4, read/6, read_at/2]).
 
 %%-----------------------------------------------------------------------------
 %% @param Esptool the full path to esptool.py
 %% @param Port device port of attached esp32
-%% @param TempFile location to save binary data
+%% @param File location to save binary data
 %% @param LogFile File to log esptool.py output to.
 %% @returns Binary partition data
 %% @doc Dump device partition table
@@ -48,13 +48,78 @@
 %%-----------------------------------------------------------------------------
 -spec get_partition_table(
     Esptool :: file:name_all(),
-    Port :: file:name_all(),
-    TempFile :: file:name_all(),
-    LogFile :: file:name_all()
+    Port :: file:name_all() | auto,
+    File :: file:name_all(),
+    LogFile :: file:name_all() | none | stdout
 ) ->
     PartitionData :: binary().
-get_partition_table(Esptool, Port, TempFile, LogFile) ->
-    read("0x8000", "0xC00", Esptool, Port, TempFile, LogFile).
+get_partition_table(Esptool, Port, File, LogFile) ->
+    read("0x8000", "0xC00", Esptool, Port, File, LogFile).
+
+%%-----------------------------------------------------------------------------
+%% @param Begin Flash address to begin reading from
+%% @param Size Size of flash partition to be read
+%% @returns Binary partition data
+%% @doc Read arbitrary device flash ranges
+%%
+%% Searches the path for "esptool" or "esptool.py", creates tempfiles for dump
+%% and log file in the $TMPDIR using formats "nvs.dumpXXXXXX" and
+%% "nvs_dump.logXXXXXX".
+%% @equiv read(Begin, Size, "esptool", "auto", Tmp, Log)
+%% @since 0.1.0
+%% @end
+%%-----------------------------------------------------------------------------
+-spec read_at(Begin :: non_neg_integer(), Size :: non_neg_integer()) -> {ok, Data :: binary()}.
+read_at(Begin, Size) when is_list(Begin) ->
+    case eee_lib:parse_int_string(Begin) of
+        {ok, Val} ->
+            read_at(Val, Size);
+        Error ->
+            Error
+    end;
+read_at(Begin, Size) when is_list(Size) ->
+    case eee_lib:parse_int_string(Size) of
+        {ok, Val} ->
+            read_at(Begin, Val);
+        Error ->
+            Error
+    end;
+read_at(Begin, _Size) when false =:= is_integer(Begin); Begin < 0 ->
+    error({badarg, {offset, Begin}});
+read_at(_Begin, Size) when false =:= is_integer(size); Size =< 0 ->
+    error({badarg, {size_bytes, Size}});
+read_at(Begin, Size) ->
+    EspTool =
+        case os:find_executable("esptool") of
+            false ->
+                case os:find_executable("esptool.py") of
+                    false ->
+                        error({not_found, esptool});
+                    Esptoolpy ->
+                        Esptoolpy
+                end;
+            Esptool0 ->
+                Esptool0
+        end,
+    Cmd =
+        case os:find_executable("mktemp") of
+            false ->
+                error({not_found, mktemp});
+            Mktemp ->
+                Mktemp
+        end,
+    Tmp =
+        case eee_lib:port_execute_simple(Cmd, ["-t", "nvs.dump.XXXXXX"], 1000) of
+            {ok, T} -> T;
+            ok -> error(mktemp_failed)
+        end,
+    Log =
+        case eee_lib:port_execute_simple(Cmd, ["-t", "nvs_dump.log.XXXXXX"], 1000) of
+            {ok, L} -> L;
+            ok -> error(mktemp_failed)
+        end,
+    Result = read(Begin, Size, EspTool, auto, Tmp, Log),
+    {ok, Result}.
 
 %%-----------------------------------------------------------------------------
 %% @param Begin Flash address to begin reading from
@@ -75,11 +140,17 @@ get_partition_table(Esptool, Port, TempFile, LogFile) ->
     Begin :: string() | non_neg_integer(),
     Size :: string() | non_neg_integer(),
     Esptool :: file:name_all(),
-    Port :: file:name_all(),
+    Port :: file:name_all() | auto,
     TempFile :: file:name_all(),
-    LogFile :: file:name_all()
+    LogFile :: file:name_all() | none
 ) ->
     PartitionData :: binary().
+read(_Begin, _Size, _Esptool, _Port, TempFile, _LogFile) when false =:= is_list(TempFile) ->
+    error({badarg, {tempfile, TempFile}});
+read(_Begin, _Size, _Esptool, _Port, _TempFile, LogFile) when
+    false =:= is_list(LogFile), LogFile =/= none
+->
+    error({badarg, {logfile, LogFile}});
 read(Begin, _Size, _Esptool, _Port, _TempFile, _LogFile) when is_integer(Begin) andalso Begin < 0 ->
     error({invalid_flash_address, Begin});
 read(Begin, Size, Esptool, Port, TempFile, LogFile) when is_integer(Begin) ->
@@ -89,28 +160,19 @@ read(_Begin, Size, _Esptool, _Port, _TempFile, _LogFile) when is_integer(Size) a
 read(Begin, Size, Esptool, Port, TempFile, LogFile) when is_integer(Size) ->
     read(Begin, integer_to_list(Size), Esptool, Port, TempFile, LogFile);
 read(Begin, Size, Esptool, Port, TempFile, LogFile) ->
-    Offset =
-        case eee_lib:parse_int_string(Begin) of
-            {ok, Offset0} when Offset0 < 0 ->
-                error({invalid_flash_address, Begin});
-            {ok, Offset0} ->
-                integer_to_list(Offset0);
-            {error, Reason} ->
-                error({invalid_flash_address, Reason})
-        end,
     Length =
         case eee_lib:parse_int_string(Size) of
-            {ok, Len} when Len < 0 ->
+            {ok, Len} when Len =< 0 ->
                 error({invalid_size, Size});
-            {ok, Len} ->
-                integer_to_list(Len);
+            {ok, _} ->
+                Size;
             {error, Reason0} ->
                 error({invalid_size, Reason0})
         end,
-    BaseArgs = ["read_flash", Offset, Length, TempFile],
+    BaseArgs = ["read_flash", Begin, Length, TempFile],
     Args =
         case Port of
-            "auto" ->
+            auto ->
                 BaseArgs;
             _ ->
                 ["--port", Port | BaseArgs]
@@ -120,24 +182,33 @@ read(Begin, Size, Esptool, Port, TempFile, LogFile) ->
         ok -> ok;
         {ok, _} -> ok
     catch
-        _:Reason1 -> error({esptool_failed, Reason1, {log_location, LogFile}})
+        _:Reason -> error({esptool_failed, Reason, {log_location, LogFile}})
     end,
 
     PartitionData =
         try efile:read(TempFile) of
-            {ok, Data} ->
-                Data;
+            {ok, FileData} ->
+                FileData;
             {error, Reason2} ->
                 {error, Reason2}
         catch
             _:Error ->
                 error({file_read, Error, {log_location, LogFile}})
         end,
-    case PartitionData of
-        {error, enoent} ->
-            error({no_data_from_device, {log_location, LogFile}});
-        {error, Reason3} ->
-            error({file_read, Reason3, {log_location, LogFile}});
-        PartitionData when is_binary(PartitionData) ->
-            PartitionData
-    end.
+    Return =
+        case PartitionData of
+            {error, enoent} ->
+                error({no_data_from_device, {log_location, LogFile}});
+            {error, Reason3} ->
+                error({file_read, Reason3, {log_location, LogFile}});
+            Data when is_binary(Data) ->
+                case LogFile of
+                    none ->
+                        ok;
+                    _ ->
+                        eee_lib:port_execute_simple("rm", [LogFile], 1000),
+                        ok
+                end,
+                Data
+        end,
+    Return.

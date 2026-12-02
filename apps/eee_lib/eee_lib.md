@@ -6,7 +6,7 @@ SPDX-License-Identifier: Apache-2.0 OR LGPL-2.1-or-later
 
 # eee_lib
 
-An OTP library to support eee_tools
+An Erlang library to support [eee_tools](/index.html)
 
 ## Modules:
 
