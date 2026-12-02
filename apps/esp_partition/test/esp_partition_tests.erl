@@ -196,3 +196,70 @@ list_test() ->
         {"main.avm", phy, 2162688, 1048576, []}
     ],
     ?assertEqual(ExpectResult, esp_partition:list(<<Data/binary, Pad/binary>>)).
+
+%%-------------------------------------------------------------------
+%% Additional coverage tests
+%%-------------------------------------------------------------------
+binary_to_table_empty_test() ->
+    %% Test with minimal valid partition table
+    SingleRec = #partition{
+        name = "test",
+        type = 1,
+        subtype = 0,
+        offset = 16#9000,
+        size = 16#6000,
+        encrypted = false,
+        readonly = false,
+        entry_num = 1
+    },
+    {ok, Bin} = esp_partition:table_to_binary([SingleRec], #partmap_config{}),
+    {ok, Table} = esp_partition:binary_to_table(Bin),
+    ?assertEqual(1, length(Table)).
+
+get_info_from_table_test() ->
+    ?assertEqual(
+        {"nvs", nvs, 36864, 24576, []},
+        esp_partition:get_info("nvs", ?TABLE)
+    ).
+
+partition_at_offset_from_table_test() ->
+    {ok, Bin} = esp_partition:table_to_binary(?TABLE, #partmap_config{}),
+    ?assertEqual(
+        {"nvs", nvs, 36864, 24576, []},
+        esp_partition:partition_at_offset(36864, Bin)
+    ).
+
+list_from_table_test() ->
+    Result = esp_partition:list(?TABLE),
+    ?assertEqual(5, length(Result)),
+    ?assert(is_list(Result)).
+
+verify_table_with_encrypted_test() ->
+    %% Verify that encrypted flag is preserved in binary roundtrip
+    Table = [
+        #partition{
+            name = "enc_nvs",
+            type = 1,
+            subtype = 0,
+            offset = 16#9000,
+            size = 16#6000,
+            encrypted = true,
+            readonly = true,
+            entry_num = 1
+        }
+    ],
+    {ok, Bin} = esp_partition:table_to_binary(Table, #partmap_config{}),
+    {ok, Decoded} = esp_partition:binary_to_table(Bin),
+    [P] = Decoded,
+    ?assertEqual(true, P#partition.encrypted),
+    ?assertEqual(true, P#partition.readonly).
+
+table_to_binary_with_md5_test() ->
+    {ok, Bin} = esp_partition:table_to_binary(?TABLE, #partmap_config{md5sum = true}),
+    ?assert(is_binary(Bin)),
+    ?assert(byte_size(Bin) =:= ?PARTITION_TABLE_MAX).
+
+binary_to_table_with_md5_test() ->
+    {ok, Bin} = esp_partition:table_to_binary(?TABLE, #partmap_config{md5sum = true}),
+    {ok, Table} = esp_partition:binary_to_table(Bin),
+    ?assertEqual(length(?TABLE), length(Table)).

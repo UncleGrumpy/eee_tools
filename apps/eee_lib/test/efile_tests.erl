@@ -25,6 +25,8 @@
 
 -ifdef(TEST).
 -compile(export_all).
+-dialyzer({nowarn_function, efile_read_invalid_fd_test/0}).
+-dialyzer({nowarn_function, start/0}).
 -endif.
 
 efile_write_read_string_test() ->
@@ -80,7 +82,106 @@ cleanup(File) ->
             end
     end.
 
+%%-------------------------------------------------------------------
+%% efile:open/2 and efile:close/1 tests
+%%-------------------------------------------------------------------
+efile_open_close_test() ->
+    Path = get_path(),
+    try
+        ?assertMatch({ok, _}, efile:open(Path, [write, binary])),
+        {ok, Fd} = efile:open(Path, [write, binary]),
+        ?assertEqual(ok, efile:close(Fd))
+    after
+        cleanup(Path)
+    end.
+
+%%-------------------------------------------------------------------
+%% efile:read/2 tests (read from open file descriptor)
+%%-------------------------------------------------------------------
+efile_read_from_fd_test() ->
+    Path = get_path(),
+    TestData = <<"Hello, World!">>,
+    try
+        {ok, Fd} = efile:open(Path, [write, binary]),
+        ok = file:write(Fd, TestData),
+        ok = file:close(Fd),
+        {ok, Fd2} = efile:open(Path, [read, binary]),
+        ?assertEqual({ok, TestData}, efile:read(Fd2, 13)),
+        ok = efile:close(Fd2)
+    after
+        cleanup(Path)
+    end.
+
+efile_read_partial_from_fd_test() ->
+    Path = get_path(),
+    TestData = <<"Hello, World!">>,
+    try
+        {ok, Fd} = efile:open(Path, [write, binary]),
+        ok = file:write(Fd, TestData),
+        ok = file:close(Fd),
+        {ok, Fd2} = efile:open(Path, [read, binary]),
+        ?assertEqual({ok, <<"Hello">>}, efile:read(Fd2, 5)),
+        ok = efile:close(Fd2)
+    after
+        cleanup(Path)
+    end.
+
+efile_read_invalid_fd_test() ->
+    ?assertEqual({error, ebadf}, efile:read(not_a_fd, 10)).
+
+%%-------------------------------------------------------------------
+%% efile:write/3 tests (text mode, custom modes, stdout)
+%%-------------------------------------------------------------------
+efile_write_text_mode_test() ->
+    Path = get_path(),
+    TestData = "Hello, text mode!\n",
+    try
+        ?assertEqual(ok, efile:write(Path, TestData, text)),
+        ?assertEqual({ok, list_to_binary(TestData)}, efile:read(Path))
+    after
+        cleanup(Path)
+    end.
+
+efile_write_custom_modes_test() ->
+    Path = get_path(),
+    TestData = <<"custom modes">>,
+    try
+        ?assertEqual(ok, efile:write(Path, TestData, [write, binary, sync])),
+        ?assertEqual({ok, TestData}, efile:read(Path))
+    after
+        cleanup(Path)
+    end.
+
+efile_write_stdout_test() ->
+    ?assertEqual(ok, efile:write(stdout, "test to stdout", binary)).
+
+%%-------------------------------------------------------------------
+%% efile:read/1 error path tests
+%%-------------------------------------------------------------------
+efile_read_nonexistent_test() ->
+    ?assertMatch(
+        {error, _},
+        efile:read("/nonexistent/path/that/does/not/exist.txt")
+    ).
+
+%%-------------------------------------------------------------------
+%% efile:write/3 error path tests
+%%-------------------------------------------------------------------
+efile_write_nonexistent_dir_test() ->
+    ?assertMatch(
+        {error, _},
+        efile:write("/nonexistent/dir/file.txt", <<"data">>, binary)
+    ).
+
 %% AtomVM Entrypoint
 start() ->
     efile_write_read_string_test(),
-    parse_atomvm_modes_test().
+    parse_atomvm_modes_test(),
+    efile_open_close_test(),
+    efile_read_from_fd_test(),
+    efile_read_partial_from_fd_test(),
+    efile_read_invalid_fd_test(),
+    efile_write_text_mode_test(),
+    efile_write_custom_modes_test(),
+    efile_write_stdout_test(),
+    efile_read_nonexistent_test().

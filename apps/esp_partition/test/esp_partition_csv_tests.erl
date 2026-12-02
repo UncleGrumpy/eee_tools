@@ -162,3 +162,43 @@ assert_partition_record_lines([NVS_rec, PHY_rec, APP_rec, BOOT_rec, MAIN_rec]) -
         },
         MAIN_rec
     ).
+
+%%-------------------------------------------------------------------
+%% esp_partition_csv:table_from_csv_file/2 tests
+%%-------------------------------------------------------------------
+csv_table_from_csv_file_test() ->
+    CsvContent =
+        "# ESP-IDF Partition Table\n"
+        "# Name, Type, SubType, Offset, Size, Flags\n"
+        "nvs,data,nvs,0x9000,0x6000,\n"
+        "phy,data,phy,0xf000,0x1000,\n",
+    Unique = integer_to_list(erlang:unique_integer([positive])),
+    Path = filename:join("/tmp", "esp_part_csv_test_" ++ Unique ++ ".csv"),
+    try
+        ok = file:write_file(Path, CsvContent, [write]),
+        {ok, Table} = esp_partition_csv:table_from_csv_file(Path, #partmap_config{quiet = true}),
+        ?assert(is_list(Table)),
+        ?assertEqual(2, length(Table))
+    after
+        file:delete(Path)
+    end.
+
+%%-------------------------------------------------------------------
+%% esp_partition_csv:encode_csv_table/1 tests
+%%-------------------------------------------------------------------
+csv_encode_roundtrip_test() ->
+    CsvContent =
+        "# ESP-IDF Partition Table\n"
+        "# Name, Type, SubType, Offset, Size, Flags\n"
+        "nvs,data,nvs,0x9000,0x6000,\n",
+    Unique = integer_to_list(erlang:unique_integer([positive])),
+    Path = filename:join("/tmp", "esp_part_csv_rt_" ++ Unique ++ ".csv"),
+    try
+        ok = file:write_file(Path, CsvContent, [write]),
+        {ok, Table} = esp_partition_csv:table_from_csv_file(Path, #partmap_config{quiet = true}),
+        {ok, Encoded} = esp_partition_csv:encode_csv_table(Table),
+        ?assert(is_list(Encoded)),
+        ?assert(string:str(Encoded, "nvs") > 0)
+    after
+        file:delete(Path)
+    end.

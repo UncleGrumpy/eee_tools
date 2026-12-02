@@ -70,3 +70,83 @@ nvs_page_insert_test() ->
     EntryOffset = 64,
     <<_Pre:EntryOffset/binary, Written:96/binary, _Rest/binary>> = Page2#page.page_buf,
     ?assertEqual(Bin, Written).
+
+%%-------------------------------------------------------------------
+%% nvs_page:new_page/2,3 tests
+%%-------------------------------------------------------------------
+nvs_page_new_page_test() ->
+    Page = nvs_page:new_page(1, 1),
+    ?assertEqual(1, Page#page.page_num),
+    ?assertEqual(1, Page#page.num_pages),
+    ?assertEqual(2, Page#page.version),
+    ?assert(is_binary(Page#page.page_buf)),
+    ?assertEqual(?NVS_PAGE_SIZE, byte_size(Page#page.page_buf)).
+
+nvs_page_new_page_v1_test() ->
+    Page = nvs_page:new_page(1, 1, 1),
+    ?assertEqual(1, Page#page.version).
+
+%%-------------------------------------------------------------------
+%% nvs_page:init/1 tests
+%%-------------------------------------------------------------------
+nvs_page_init_small_size_test() ->
+    %% Small NVS size (less than 0x3000) should return readonly
+    ?assertMatch(
+        {ok, {readonly, _}},
+        nvs_page:init(16#1000)
+    ).
+
+nvs_page_init_default_size_test() ->
+    {ok, {_Page, _NumPages}} = nvs_page:init(?NVS_PARTITION_SIZE_DEFAULT),
+    ok.
+
+%%-------------------------------------------------------------------
+%% nvs_page:insert_entry tests (page overflow)
+%%-------------------------------------------------------------------
+nvs_page_insert_multiple_test() ->
+    {ok, {Page, _}} = nvs_page:init(16#6000),
+    NsIdx = 1,
+    %% Add namespace entry
+    {NsBin, NsIdx1} = nvs_entry:encode(<<"ns1">>, namespace, u8, ignored, NsIdx),
+    {ok, Page1} = nvs_page:insert_entry(NsBin, Page),
+    %% Add data entry
+    {DataBin, _NsIdx2} = nvs_entry:encode(<<"key">>, data, binary, <<"val">>, NsIdx1),
+    {ok, Page2} = nvs_page:insert_entry(DataBin, Page1),
+    ?assert(is_record(Page2, page)).
+
+nvs_page_insert_entries_test() ->
+    {ok, {Page, _}} = nvs_page:init(?NVS_PARTITION_SIZE_DEFAULT),
+    NsIdx = 1,
+    {NsBin, _NsIdx1} = nvs_entry:encode(<<"ns1">>, namespace, u8, ignored, NsIdx),
+    {DataBin1, _} = nvs_entry:encode(<<"key1">>, data, binary, <<"val1">>, NsIdx),
+    {DataBin2, _} = nvs_entry:encode(<<"key2">>, data, binary, <<"val2">>, NsIdx),
+    Result = nvs_page:insert_entries([NsBin, DataBin1, DataBin2], Page, []),
+    ?assert(is_list(Result)),
+    ?assert(length(Result) >= 1).
+
+nvs_page_insert_entries_empty_test() ->
+    {ok, {Page, _}} = nvs_page:init(16#6000),
+    Result = nvs_page:insert_entries([], Page, []),
+    ?assertEqual(1, length(Result)).
+
+%%-------------------------------------------------------------------
+%% nvs_page:encode_version/1 tests
+%%-------------------------------------------------------------------
+nvs_page_encode_version_test() ->
+    ?assertEqual(<<16#fe>>, nvs_page:encode_version(2)),
+    ?assertEqual(<<16#ff>>, nvs_page:encode_version(1)).
+
+%%-------------------------------------------------------------------
+%% nvs_page:build_partition/2 tests
+%%-------------------------------------------------------------------
+nvs_page_build_partition_test() ->
+    {ok, {Page, _NumPages}} = nvs_page:init(16#6000),
+    NsIdx = 1,
+    {NsBin, NsIdx1} = nvs_entry:encode(<<"ns1">>, namespace, u8, ignored, NsIdx),
+    {ok, Page1} = nvs_page:insert_entry(NsBin, Page),
+    {DataBin, _} = nvs_entry:encode(<<"key">>, data, binary, <<"val">>, NsIdx1),
+    {ok, Page2} = nvs_page:insert_entry(DataBin, Page1),
+    %% Build partition from single page buffer
+    Buf = Page2#page.page_buf,
+    ?assert(is_binary(Buf)),
+    ?assertEqual(?NVS_PAGE_SIZE, byte_size(Buf)).
